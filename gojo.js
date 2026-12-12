@@ -1,4 +1,15 @@
 (() => {
+  const allowedDomains = new Set([
+    'vivosports.live',
+    'www.vivosports.live',
+    'thwxhx.github.io',
+    'www.prepzo.online'
+  ]);
+  if (!allowedDomains.has(window.location.hostname)) {
+    document.documentElement.replaceChildren();
+    throw new Error('Unauthorized domain.');
+  }
+
   const root=document.querySelector('#widget-container');
   const endpoint=new URL(root.dataset.source,location.href);
   const list=root.querySelector('.fixture-list'), socials=root.querySelector('.fixture-socials');
