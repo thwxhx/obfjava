@@ -1,189 +1,98 @@
+(() => {
+  const allowedDomains = new Set([
+    'vivosports.live',
+    'www.vivosports.live',
+    'thwxhx.github.io',
+    'www.prepzo.online'
+  ]);
+  if (!allowedDomains.has(window.location.hostname)) {
+    document.documentElement.replaceChildren();
+    throw new Error('Unauthorized domain.');
+  }
 
-    (function () {
-        const allowedDomains = [
-            "vivosports.live",
-            "www.vivosports.live",
-            "thwxhx.github.io"
-        ];
-
-        if (!allowedDomains.includes(window.location.hostname)) {
-            document.documentElement.innerHTML = "";
-            throw new Error("Unauthorized domain.");
-        }
-    })();
-
-    let currentSportFilter = 'all';
-    let currentDayFilter = 'today';
-
-    const sportBtns = document.querySelectorAll('.sport-btn');
-    sportBtns.forEach(btn => {
-        btn.addEventListener('click', () => {
-            sportBtns.forEach(b => b.classList.remove('active'));
-            btn.classList.add('active');
-            currentSportFilter = btn.getAttribute('data-filter');
-            applyFilters();
-        });
-    });
-
-    const dayBtns = document.querySelectorAll('.day-btn');
-    dayBtns.forEach(btn => {
-        btn.addEventListener('click', () => {
-            dayBtns.forEach(b => b.classList.remove('active'));
-            btn.classList.add('active');
-            currentDayFilter = btn.getAttribute('data-filter');
-            applyFilters();
-        });
-    });
-
-    function convertTimesToLocal() {
-        const cards = document.querySelectorAll('.match-card');
-        cards.forEach(card => {
-            const badge = card.querySelector('.status-badge');
-            const timeText = card.querySelector('.score-text');
-            if (!badge || !timeText) return;
-
-            const kickoffTimeStr = badge.getAttribute('data-kickoff');
-            if (!kickoffTimeStr) return;
-
-            const kickoffTime = new Date(kickoffTimeStr);
-            const localTime = kickoffTime.toLocaleTimeString('en-US', {
-                hour: 'numeric',
-                minute: '2-digit',
-                hour12: true
-            });
-            timeText.textContent = localTime;
-            timeText.setAttribute('data-original-time', localTime);
-        });
+  const root=document.querySelector('#widget-container');
+  const endpoint=new URL(root.dataset.source,location.href);
+  const list=root.querySelector('.fixture-list'), socials=root.querySelector('.fixture-socials');
+  const note=root.querySelector('[role=status]');
+  const timeFormat=new Intl.DateTimeFormat(undefined,{hour:'numeric',minute:'2-digit'});
+  let rows=null,sport='all',day=0,signature='',busy=false;
+  function sportDay(value) {
+    const date=new Date(value);
+    if(date.getHours()<5) date.setDate(date.getDate()-1);
+    return Date.UTC(date.getFullYear(),date.getMonth(),date.getDate())/86400000;
+  }
+  function state(m,now) {
+    const start=Date.parse(m.start),end=Date.parse(m.end);
+    const status=m.status || (now<start?'Scheduled':now<end?'Live Now':'Full Time');
+    const upcoming=['Scheduled','Time TBD'].includes(status);
+    const done=m.finished || ['Cancelled','Full Time','After extra time','After penalties','Abandoned','Awarded','Walkover'].includes(status);
+    const held=['Postponed','Delayed','Interrupted','Suspended'].includes(status);
+    return {closed:m.expires!=null && now>=m.expires,status,upcoming,rank:done?3:held?2:upcoming?1:0};
+  }
+  function el(tag,cls,text) {
+    const n=document.createElement(tag);n.className=cls;if(text)n.textContent=text;return n;
+  }
+  function team(name,url) {
+    const box=el('div','team');
+    const initials=el('span','crest',name.trim().split(/\s+/).slice(0,2).map(x=>x[0]).join(''));
+    if(url){const img=el('img','crest');img.src=url;img.alt='';img.onerror=()=>img.replaceWith(initials);box.append(img);}else box.append(initials);
+    box.append(el('span','team-name',name));return box;
+  }
+  function card(m,s,delay) {
+    const a=el(s.closed?'article':'a','fixture-card match-card enter');if(!s.closed)a.href=new URL(m.link,endpoint);else a.title='Match link closed';a.target='_blank';a.rel='noopener noreferrer';a.style.setProperty('--delay',delay+'ms');
+    const mid=el('div','score-time');
+    const badge=el('span','status-badge '+(s.upcoming?'live':s.rank===0?'live-active':''),s.status);
+    if(s.upcoming && Date.parse(m.start)>Date.now()) badge.dataset.countdown=m.start;
+    mid.append(el('strong','score-text',(s.upcoming?timeFormat.format(new Date(m.start)):Number.isInteger(m.elapsed)?m.elapsed+'′':s.rank===0?'Match Started':'')),badge);
+    const top=el('div','match-main');top.append(team(m.home,m.homeLogo),mid,team(m.away,m.awayLogo));
+    const bottom=el('div','match-footer');bottom.append(el('span','footer-left',m.competition),el('span','footer-center','VivoSports'),el('span','footer-right',m.round));
+    a.append(top,bottom);return a;
+  }
+  function render() {
+    if(!rows || document.documentElement.classList.contains('v-intro')) return;
+    const now=Date.now(),today=sportDay(now);
+    const selected=rows.filter(m=>(sport==='all'||m.sport===sport)&&sportDay(m.start)-today===day)
+      .map(m=>({m,s:state(m,now)})).sort((a,b)=>a.s.rank-b.s.rank || Date.parse(a.m.start)-Date.parse(b.m.start));
+    const key=JSON.stringify([sport,day,selected]);
+    if(key!==signature) {
+      signature=key;
+      const step=Math.min(55,360/Math.max(1,selected.length));
+      const focused=document.activeElement?.closest('.fixture-card')?.dataset.id;
+      list.replaceChildren(...selected.map(({m,s},i)=>{const a=card(m,s,i*step);a.dataset.id=m.id;return a;}));
+      if(focused) Array.from(list.children).find(a=>a.dataset.id===focused)?.focus({preventScroll:true});
+      note.textContent=''; list.hidden=!selected.length; root.querySelector('#empty-message').hidden=Boolean(selected.length);
+      socials.hidden=false;socials.style.setProperty('--delay',((selected.length? (selected.length-1)*step+220:0))+'ms');
+      socials.classList.remove('enter');void socials.offsetWidth;socials.classList.add('enter');
     }
-
-    function applyFilters() {
-        const cards = document.querySelectorAll('.match-card');
-        const emptyMessage = document.getElementById('empty-message');
-        const now = new Date();
-
-        // Shift both dates back five hours before comparing their local calendar days.
-        const offset = 5 * 60 * 60 * 1000;
-        const today = new Date(now.getTime() - offset);
-        let visibleCount = 0;
-
-        cards.forEach(card => {
-            const sport = card.getAttribute('data-sport');
-            const sportMatches = currentSportFilter === 'all' || currentSportFilter === sport;
-            let dayMatches = false;
-
-            const badge = card.querySelector('.status-badge');
-            if (badge) {
-                const kickoffTime = new Date(badge.getAttribute('data-kickoff'));
-                const matchDay = new Date(kickoffTime.getTime() - offset);
-                const todayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-                const matchStart = new Date(matchDay.getFullYear(), matchDay.getMonth(), matchDay.getDate());
-                const days = Math.round((matchStart.getTime() - todayStart.getTime()) / (1000 * 3600 * 24));
-
-                dayMatches = (currentDayFilter === 'today' && days === 0)
-                    || (currentDayFilter === 'yesterday' && days === -1)
-                    || (currentDayFilter === 'tomorrow' && days === 1);
-            }
-
-            if (sportMatches && dayMatches) {
-                card.classList.remove('hidden');
-                visibleCount++;
-            } else {
-                card.classList.add('hidden');
-            }
-        });
-
-        if (visibleCount === 0) {
-            emptyMessage.classList.remove('hidden');
-        } else {
-            emptyMessage.classList.add('hidden');
-        }
+    for(const badge of list.querySelectorAll('[data-countdown]')) {
+      const sec=Math.max(0,Math.ceil((Date.parse(badge.dataset.countdown)-now)/1000));
+      badge.textContent=[Math.floor(sec/3600),Math.floor(sec/60)%60,sec%60].map(n=>String(n).padStart(2,'0')).join(':');
     }
-
-    function updateMatchTimers() {
-        const badges = document.querySelectorAll('.timer-badge');
-        const now = new Date().getTime();
-        const matchDuration = 2 * 60 * 60 * 1000; // 2 hours in milliseconds
-
-        badges.forEach(badge => {
-            const kickoffTimeStr = badge.getAttribute('data-kickoff');
-            if (!kickoffTimeStr) return;
-
-            const kickoffTime = new Date(kickoffTimeStr).getTime();
-            const timeDifference = kickoffTime - now;
-            const timeText = badge.parentElement.querySelector('.score-text');
-
-            if (timeDifference > 0) {
-                // 1. MATCH IN THE FUTURE (COUNTDOWN)
-                badge.classList.add('live');
-                badge.classList.remove('live-active');
-                if (timeText) {
-                    timeText.style.display = 'block';
-                    timeText.textContent = timeText.getAttribute('data-original-time');
-                    timeText.style.color = 'var(--text-main)';
-                }
-
-                const hours = Math.floor(timeDifference / (1000 * 60 * 60));
-                const minutes = Math.floor((timeDifference % (1000 * 60 * 60)) / (1000 * 60));
-                const seconds = Math.floor((timeDifference % (1000 * 60)) / 1000);
-
-                let displayText = "";
-                if (hours > 0) displayText += (hours < 10 ? "0" + hours : hours) + ":";
-                displayText += (minutes < 10 ? "0" + minutes : minutes) + ":";
-                displayText += (seconds < 10 ? "0" + seconds : seconds);
-
-                badge.textContent = displayText;
-
-            } else if (timeDifference <= 0 && Math.abs(timeDifference) < matchDuration) {
-                // 2. MATCH IS LIVE (WITHIN 2 HOURS OF KICKOFF)
-                badge.textContent = "Live Now";
-                badge.classList.remove('live');
-                badge.classList.add('live-active');
-                if (timeText) {
-                    timeText.style.display = 'block';
-                    timeText.textContent = "Match Started";
-                    timeText.style.color = 'var(--text-main)';
-                }
-
-            } else {
-                // 3. MATCH IS FINISHED (AFTER 2 HOURS)
-                badge.textContent = "Full Time";
-                badge.classList.remove('live', 'live-active');
-                badge.classList.remove('timer-badge'); // Stop calculating for this match
-                if (timeText) {
-                    timeText.style.display = 'none';
-                }
-            }
-        });
-    }
-
-    function sortMatches() {
-        const list = document.querySelector('.match-list');
-        if (!list) return;
-
-        const cards = Array.from(list.querySelectorAll('.match-card'));
-        cards.sort((a, b) => {
-            const badgeA = a.querySelector('.status-badge');
-            const badgeB = b.querySelector('.status-badge');
-
-            function priority(badge) {
-                if (badge && badge.classList.contains('live-active')) return 3;
-                if (badge && badge.classList.contains('live')) return 2;
-                return 1;
-            }
-
-            const priorityA = priority(badgeA);
-            const priorityB = priority(badgeB);
-            if (priorityA !== priorityB) return priorityB - priorityA;
-
-            const timeA = badgeA ? new Date(badgeA.getAttribute('data-kickoff') || 0).getTime() : 0;
-            const timeB = badgeB ? new Date(badgeB.getAttribute('data-kickoff') || 0).getTime() : 0;
-            return timeA - timeB;
-        });
-        cards.forEach(card => list.appendChild(card));
-    }
-
-    convertTimesToLocal();
-    updateMatchTimers();
-    sortMatches();
-    applyFilters();
-    setInterval(updateMatchTimers, 1000);
+  }
+  root.addEventListener('click',e=>{
+    const btn=e.target.closest('button');if(!btn)return;
+    if(btn.hasAttribute('data-retry')){refresh();return;}
+    if(btn.dataset.sport)sport=btn.dataset.sport;else if(btn.dataset.day)day=Number(btn.dataset.day);else return;
+    for(const b of btn.parentElement.children){b.setAttribute('aria-pressed',String(b===btn));b.classList.toggle('active',b===btn);}render();
+  });
+  async function refresh() {
+    if(busy)return;busy=true;
+    try {
+      const res=await fetch(endpoint,{signal:AbortSignal.timeout(10000)});
+      if(!res.ok)throw Error();const doc=new DOMParser().parseFromString(await res.text(),'text/html');
+      const template=doc.querySelector('#manual-matches');
+      if(!template)throw Error('Missing match list');
+      rows=Array.from(template.content.querySelectorAll('article'),node=>{
+        const m={...node.dataset};const end=Date.parse(m.end);
+        return {...m,expires:end+20*60000};
+      }).filter(m=>m.id && m.home && m.away && Number.isFinite(Date.parse(m.start)) && Number.isFinite(m.expires) && /^https:\/\//i.test(m.link));
+      if(!root.querySelector('[data-retry]').hidden) signature=''; root.querySelector('[data-retry]').hidden=true;render();
+    } catch {
+      note.textContent=rows?'Updates paused. Showing the last schedule.':'Schedule temporarily unavailable.';
+      root.querySelector('[data-retry]').hidden=false;
+    } finally{busy=false;}
+  }
+  document.addEventListener('v-ready',render);
+  refresh();setInterval(render,1000);setInterval(()=>{if(!document.hidden)refresh();},60000);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden){render();refresh();}});
+})();
